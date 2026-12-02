@@ -160,6 +160,7 @@ def main(argv: list[str] | None = None) -> int:
             },
         },
         "price_usage": usage.id,
+        "portal_configuration": portal.id,
         "meter_event_name": METER_EVENT_NAME,
         "markup_percent": args.markup_percent,
         "default_overage_cap_usd": args.default_overage_cap_usd,

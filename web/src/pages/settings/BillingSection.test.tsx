@@ -1,8 +1,9 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/lib/identity", () => ({ authenticatedFetch: vi.fn() }));
-vi.mock("@/lib/routing", () => ({ useSearchParams: () => [new URLSearchParams()] }));
+const route = vi.hoisted(() => ({ query: "" }));
+vi.mock("@/lib/routing", () => ({ useSearchParams: () => [new URLSearchParams(route.query)] }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), message: vi.fn(), error: vi.fn() } }));
 vi.mock("@/lib/accountsApi", () => ({ getMe: vi.fn(), resendVerification: vi.fn() }));
 
@@ -38,6 +39,8 @@ function mockRoutes(trial: unknown, trialStatus = 200) {
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
+  vi.useRealTimers();
+  route.query = "";
 });
 
 function mockMe(account: Record<string, unknown> | null) {
@@ -120,4 +123,36 @@ describe("BillingSection trial credit", () => {
     await screen.findByTestId("billing-section");
     expect(screen.queryByTestId("billing-verify-email")).toBeNull();
   });
+});
+
+it("refreshes after checkout until the webhook activates the seat", async () => {
+  vi.useFakeTimers();
+  route.query = "checkout=success";
+  let reads = 0;
+  vi.mocked(authenticatedFetch).mockImplementation(async (url) => {
+    if (String(url).endsWith("/v1/billing")) {
+      reads += 1;
+      return new Response(
+        JSON.stringify({
+          ...BILLING_UNSUBSCRIBED,
+          ...(reads > 1 ? { seat_status: "active", plan: "pro" } : {}),
+        }),
+      );
+    }
+    return new Response(JSON.stringify({ enabled: false }));
+  });
+  await act(async () => {
+    render(<BillingSection />);
+  });
+  expect(screen.getByRole("status")).toHaveTextContent("Waiting for payment confirmation");
+  expect(screen.getByRole("button", { name: "Subscribe to pro" })).toBeDisabled();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2000);
+  });
+  expect(screen.getByText("pro · Active")).toBeInTheDocument();
+  expect(screen.queryByRole("status")).toBeNull();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(60000);
+  });
+  expect(reads).toBe(2);
 });

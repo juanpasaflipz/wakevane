@@ -183,6 +183,28 @@ def _carry_registration_work(session: Session, user_id: str, *, old: str, new: s
         .values(account_generation=new)
     )
 
+    from omnigent.db.db_models import SqlBillingInvite, SqlBillingSeat
+
+    session.execute(
+        update(SqlBillingSeat)
+        .where(
+            SqlBillingSeat.workspace_id == workspace_id,
+            SqlBillingSeat.user_id == user_id,
+            SqlBillingSeat.user_generation == old,
+        )
+        .values(user_generation=new, generation=uuid.uuid4().hex)
+    )
+    for model in (SqlBillingSeat, SqlBillingInvite):
+        session.execute(
+            update(model)
+            .where(
+                model.workspace_id == workspace_id,
+                model.owner_id == user_id,
+                model.owner_generation == old,
+            )
+            .values(owner_generation=new)
+        )
+
 
 def _to_account_token(row: SqlAccountToken) -> AccountToken:
     """Convert a :class:`SqlAccountToken` row to a domain entity."""

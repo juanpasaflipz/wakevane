@@ -3553,13 +3553,18 @@ def create_app(
         from omnigent.server.billing_store import BillingStore
         from omnigent.server.billing_stripe import StripeSdkGateway
 
-        if not funded_trial_enabled or funded_trial_store is None or auth_provider is None:
+        if (
+            not funded_trial_enabled
+            or funded_trial_store is None
+            or permission_store is None
+            or auth_provider is None
+        ):
             raise RuntimeError(
                 "OMNIGENT_FEATURES=billing requires funded_trial, a database and "
                 "multi-user authentication"
             )
         billing_config = BillingConfig.from_environment()
-        billing_config.validate()
+        billing_config.validate(environ=os.environ)
         stripe_secret = os.environ.get(billing_config.secret_key_env, "")
         if not stripe_secret:
             raise RuntimeError(f"{billing_config.secret_key_env} is required for billing")

@@ -29,13 +29,14 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useSearchParams } from "@/lib/routing";
 import { useAppName } from "@/lib/branding";
 import { withBasePath } from "@/lib/basePath";
+import { sanitizeReturnTo } from "@/lib/authReturnTo";
+import { useServerInfo } from "@/lib/CapabilitiesContext";
 import { useLoginV2 } from "@/lib/useLoginV2";
 import { AuthCardShell } from "@/pages/onboarding/AuthCardShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { getMe, login as loginRequest } from "@/lib/accountsApi";
 
-const DEFAULT_RETURN_TO = "/";
 const LAST_USERNAME_KEY = "omnigent.lastLoginUsername";
 
 function readLastUsername(): string {
@@ -57,6 +58,8 @@ function rememberUsername(value: string): void {
 
 export function LoginPage() {
   const appName = useAppName();
+  const info = useServerInfo();
+  const openSignup = info !== "loading" && info.open_signup === true;
   const loginV2 = useLoginV2();
   const [params] = useSearchParams();
   // `return_to` is set by both identity.ts (on 401 redirect) and the
@@ -201,15 +204,26 @@ export function LoginPage() {
         </Button>
       </form>
 
-      <p className="text-center text-sm text-muted-foreground">
-        On a fresh install you set the first admin's password yourself — no credential is
-        auto-generated. A brand-new instance shows a Create-admin form instead of this one; the
-        password can also be pre-seeded with{" "}
-        <code className="rounded bg-muted px-1 py-0.5 font-mono">
-          OMNIGENT_ACCOUNTS_INIT_ADMIN_PASSWORD
-        </code>
-        .
-      </p>
+      {openSignup ? (
+        <p className="text-center text-sm">
+          <a
+            className="underline"
+            href={withBasePath(`/register?return_to=${encodeURIComponent(returnTo)}`)}
+          >
+            Create an account
+          </a>
+        </p>
+      ) : (
+        <p className="text-center text-sm text-muted-foreground">
+          On a fresh install you set the first admin's password yourself — no credential is
+          auto-generated. A brand-new instance shows a Create-admin form instead of this one; the
+          password can also be pre-seeded with{" "}
+          <code className="rounded bg-muted px-1 py-0.5 font-mono">
+            OMNIGENT_ACCOUNTS_INIT_ADMIN_PASSWORD
+          </code>
+          .
+        </p>
+      )}
     </>
   );
 
@@ -234,47 +248,4 @@ export function LoginPage() {
       <div className="w-full max-w-sm space-y-6">{body}</div>
     </div>
   );
-}
-
-/**
- * Reject anything that isn't a relative path on the same origin.
- *
- * Defense against an open-redirect via crafted ``?return_to=`` —
- * an attacker who can get a victim to click a link to
- * ``/login?return_to=https://evil.com`` would otherwise have us
- * land them on the attacker's page after auth.
- *
- * Prefix checks alone are not enough: the value reaches us already
- * URL-decoded, so ``%2F%5Cevil.com`` becomes ``/\evil.com`` — which
- * passes a naive ``startsWith("/")`` + ``!startsWith("//")`` pair but
- * resolves to ``https://evil.com/`` because WHATWG URL parsing treats
- * backslashes as path separators for special schemes. So we require a
- * leading ``/`` (not ``//`` or ``/\``) and then resolve against the
- * current origin and confirm the result stays same-origin before
- * trusting it.
- */
-function sanitizeReturnTo(raw: string | null): string {
-  // The default lands the user at the app root under the active base path
-  // (e.g. `/proxy/6767/` behind a subpath proxy), not the origin root.
-  const fallback = withBasePath(DEFAULT_RETURN_TO);
-  if (raw === null || raw === "") return fallback;
-  // Must be an absolute path, not protocol-relative (`//host`) or a
-  // backslash variant (`/\host`) the URL parser rewrites to one.
-  if (!raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\")) {
-    return fallback;
-  }
-  try {
-    const resolved = new URL(raw, window.location.origin);
-    if (resolved.origin !== window.location.origin) return fallback;
-    // Re-serialize so the sink gets the parser's normalized path, never
-    // the raw backslash-laden input. `withBasePath` is idempotent, so a
-    // caller-supplied return_to that's already base-prefixed (e.g. one
-    // captured from the current page's own URL) is left unchanged, while
-    // one that isn't (e.g. a server-issued redirect) gets prefixed here.
-    return withBasePath(resolved.pathname + resolved.search + resolved.hash);
-  } catch {
-    // `new URL` throws on malformed input — treat anything unparseable
-    // as untrusted and fall back to the safe default.
-    return fallback;
-  }
 }

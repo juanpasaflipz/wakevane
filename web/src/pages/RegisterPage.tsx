@@ -26,6 +26,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { register as registerRequest } from "@/lib/accountsApi";
 import { withBasePath } from "@/lib/basePath";
+import { sanitizeReturnTo } from "@/lib/authReturnTo";
 import { useServerInfo } from "@/lib/CapabilitiesContext";
 
 const MIN_PASSWORD_LENGTH = 8;
@@ -81,9 +82,19 @@ export function RegisterPage() {
     if (result.ok) {
       // A pending verification lands on Billing, where the credit and the
       // resend button live; everyone else goes to the home page.
-      window.location.href = withBasePath(
-        result.email_verification ? "/settings/billing?verify=sent" : "/",
-      );
+      const returnTo = sanitizeReturnTo(params.get("return_to"));
+      if (result.email_verification) {
+        const target = new URL(
+          returnTo.startsWith(withBasePath("/settings/billing"))
+            ? returnTo
+            : withBasePath("/settings/billing"),
+          window.location.origin,
+        );
+        target.searchParams.set("verify", result.email_verification.sent ? "sent" : "failed");
+        window.location.href = target.pathname + target.search;
+      } else {
+        window.location.href = returnTo;
+      }
       return;
     }
     setSubmitting(false);

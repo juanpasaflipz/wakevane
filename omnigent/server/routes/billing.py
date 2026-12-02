@@ -18,7 +18,9 @@ from pydantic import BaseModel, Field
 from omnigent.errors import ErrorCode, OmnigentError
 from omnigent.server.auth import AuthProvider
 from omnigent.server.billing import BillingError, BillingPolicy
+from omnigent.server.billing_team import TeamError
 from omnigent.server.routes._auth_helpers import require_admin, require_user
+from omnigent.server.signup_email import normalize_email
 
 _logger = logging.getLogger(__name__)
 
@@ -27,7 +29,10 @@ _ERROR_CODES = {
     "unconfigured": ErrorCode.INTERNAL_ERROR,
     "unknown_plan": ErrorCode.INVALID_INPUT,
     "invalid_cap": ErrorCode.INVALID_INPUT,
+    "invalid_seats": ErrorCode.INVALID_INPUT,
     "already_subscribed": ErrorCode.CONFLICT,
+    "checkout_pending": ErrorCode.CONFLICT,
+    "owner_required": ErrorCode.FORBIDDEN,
     "no_customer": ErrorCode.NOT_FOUND,
     "subscription_required": ErrorCode.PAYMENT_REQUIRED,
     "malformed_event": ErrorCode.INVALID_INPUT,
@@ -39,6 +44,22 @@ class CheckoutRequest(BaseModel):
 
     plan: str | None = Field(default=None, max_length=32)
     seats: int | None = Field(default=None, ge=1, le=500)
+
+
+class SeatPreviewRequest(BaseModel):
+    seats: int = Field(ge=1, le=500)
+
+
+class SeatConfirmRequest(BaseModel):
+    quote: str = Field(min_length=20, max_length=4096)
+
+
+class TeamInviteRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+
+
+class TeamAcceptRequest(BaseModel):
+    token: str = Field(min_length=16, max_length=128)
 
 
 class OverageRequest(BaseModel):
@@ -87,6 +108,13 @@ def create_billing_router(
             raise _error(error) from None
         return {"url": url}
 
+    @router.post("/billing/checkout/cancel")
+    async def cancel_checkout(request: Request) -> dict[str, Any]:
+        try:
+            return await asyncio.to_thread(policy.cancel_checkout, _caller(request))
+        except BillingError as error:
+            raise _error(error) from None
+
     @router.post("/billing/portal")
     async def portal(request: Request) -> dict[str, Any]:
         user_id = _caller(request)
@@ -106,6 +134,63 @@ def create_billing_router(
         except BillingError as error:
             raise _error(error) from None
         return await asyncio.to_thread(policy.summary, user_id)
+
+    @router.post("/billing/seats/preview")
+    async def preview_seats(request: Request, body: SeatPreviewRequest) -> dict[str, Any]:
+        try:
+            return await asyncio.to_thread(policy.preview_seats, _caller(request), body.seats)
+        except BillingError as error:
+            raise _error(error) from None
+
+    @router.post("/billing/seats/confirm")
+    async def confirm_seats(request: Request, body: SeatConfirmRequest) -> dict[str, Any]:
+        try:
+            return await asyncio.to_thread(policy.confirm_seats, _caller(request), body.quote)
+        except BillingError as error:
+            raise _error(error) from None
+
+    def team_store():
+        if policy.team is None:
+            raise OmnigentError("Team billing is unavailable", code=ErrorCode.FORBIDDEN)
+        return policy.team
+
+    @router.post("/billing/team/invitations")
+    async def invite_member(request: Request, body: TeamInviteRequest) -> dict[str, Any]:
+        caller = _caller(request)
+        email, _, error = normalize_email(body.email)
+        if error or not email:
+            raise OmnigentError(error or "Email is required", code=ErrorCode.INVALID_INPUT)
+        try:
+            policy._require_owner(caller)
+            token = await asyncio.to_thread(team_store().invite, caller, email)
+        except (TeamError, BillingError) as exc:
+            raise OmnigentError(str(exc), code=ErrorCode.INVALID_INPUT) from None
+        return {"url": f"{policy.config.base_url}/settings/billing?team_invite={token}"}
+
+    @router.post("/billing/team/accept")
+    async def accept_member(request: Request, body: TeamAcceptRequest) -> dict[str, Any]:
+        caller = _caller(request)
+        try:
+            await asyncio.to_thread(team_store().accept, caller, body.token)
+        except TeamError as exc:
+            raise OmnigentError(str(exc), code=ErrorCode.INVALID_INPUT) from None
+        return await asyncio.to_thread(policy.summary, caller)
+
+    @router.delete("/billing/team/members/{user_id}")
+    async def remove_member(request: Request, user_id: str) -> dict[str, bool]:
+        try:
+            await asyncio.to_thread(team_store().remove, _caller(request), user_id)
+        except TeamError as exc:
+            raise OmnigentError(str(exc), code=ErrorCode.FORBIDDEN) from None
+        return {"removed": True}
+
+    @router.delete("/billing/team/invitations/{invitation_id}")
+    async def revoke_invitation(request: Request, invitation_id: str) -> dict[str, bool]:
+        try:
+            await asyncio.to_thread(team_store().revoke_invite, _caller(request), invitation_id)
+        except TeamError as exc:
+            raise OmnigentError(str(exc), code=ErrorCode.FORBIDDEN) from None
+        return {"revoked": True}
 
     @router.post("/billing/webhooks/stripe")
     async def stripe_webhook(request: Request) -> Response:

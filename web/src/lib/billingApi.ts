@@ -26,6 +26,7 @@ export interface BillingFigures {
 
 export interface BillingCharge {
   id: string;
+  user_id?: string;
   kind: string;
   status: string;
   reserved_usd: number;
@@ -36,6 +37,10 @@ export interface BillingCharge {
 /** Shape of ``GET /v1/billing`` for the signed-in caller. */
 export interface BillingSummary {
   enabled: boolean;
+  team?: BillingTeam;
+  can_manage_billing?: boolean;
+  pending_checkout?: boolean;
+  member_usage?: { user_id: string; spent_usd: number; reserved_usd: number }[];
   plans: BillingPlan[];
   markup_percent: number;
   default_overage_cap_usd: number;
@@ -108,5 +113,68 @@ export function isPaymentRequired(error: unknown): boolean {
     error !== null &&
     "status" in error &&
     (error as { status?: number }).status === 402
+  );
+}
+
+export interface BillingTeam {
+  owner_id: string;
+  role: "owner" | "member";
+  seats: number;
+  assigned: number;
+  reserved: number;
+  members?: { user_id: string; joined_at: number }[];
+  invitations?: { id: string; email: string; expires_at: number }[];
+}
+
+async function teamRequest<T>(path: string, method: string, body?: unknown): Promise<T> {
+  return readJson<T>(
+    await authenticatedFetch(withBasePath(`/v1/billing/team/${path}`), {
+      method,
+      headers: { "content-type": "application/json" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    }),
+  );
+}
+export const inviteTeamMember = (email: string) =>
+  teamRequest<{ url: string }>("invitations", "POST", { email });
+export const acceptTeamInvite = (token: string) =>
+  teamRequest<BillingSummary>("accept", "POST", { token });
+export const removeTeamMember = (userId: string) =>
+  teamRequest<{ removed: boolean }>(`members/${encodeURIComponent(userId)}`, "DELETE");
+export const revokeTeamInvite = (id: string) =>
+  teamRequest<{ revoked: boolean }>(`invitations/${encodeURIComponent(id)}`, "DELETE");
+
+export interface SeatQuote {
+  quote: string;
+  seats: number;
+  amount_due: number;
+  currency: string;
+  unit_amount: number | null;
+  expires_at: number;
+}
+export async function previewSeatChange(seats: number): Promise<SeatQuote> {
+  return readJson(
+    await authenticatedFetch(withBasePath("/v1/billing/seats/preview"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ seats }),
+    }),
+  );
+}
+export async function confirmSeatChange(
+  quote: string,
+): Promise<{ summary: BillingSummary; pending: boolean; invoice_url: string | null }> {
+  return readJson(
+    await authenticatedFetch(withBasePath("/v1/billing/seats/confirm"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ quote }),
+    }),
+  );
+}
+
+export async function cancelPendingCheckout(): Promise<BillingSummary> {
+  return readJson(
+    await authenticatedFetch(withBasePath("/v1/billing/checkout/cancel"), { method: "POST" }),
   );
 }

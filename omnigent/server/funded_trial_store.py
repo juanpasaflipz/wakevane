@@ -18,7 +18,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
-from sqlalchemy import and_, func, select, update
+from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
@@ -109,6 +109,7 @@ class TrialCharge:
     settled_at: int | None
     reported_at: int | None = None
     report_ref: str | None = None
+    actor_user_id: str | None = None
 
 
 class FundedTrialDenied(Exception):
@@ -155,6 +156,7 @@ def _to_charge(row: SqlFundedTrialCharge) -> TrialCharge:
         settled_at=row.settled_at,
         reported_at=row.reported_at,
         report_ref=row.report_ref,
+        actor_user_id=row.actor_user_id,
     )
 
 
@@ -428,8 +430,30 @@ class FundedTrialStore:
                 if grant_id is not None
                 else self._grant_row(session, user_id)
             )
-            if row is None or row.user_id != user_id:
+            if row is None:
                 raise FundedTrialDenied("no_grant", "This account has no funded trial.")
+            if row.user_id != user_id:
+                from omnigent.db.db_models import SqlBillingAccount
+                from omnigent.server.billing_team import BillingTeamStore, seat_for_user
+
+                # Removal and new reservations serialize on the paying account.
+                payer = session.scalars(
+                    select(SqlBillingAccount)
+                    .where(
+                        SqlBillingAccount.workspace_id == current_workspace_id(),
+                        SqlBillingAccount.user_id == row.user_id,
+                    )
+                    .with_for_update()
+                ).first()
+                seat = seat_for_user(session, user_id)
+                if (
+                    row.kind == "trial"
+                    or seat is None
+                    or seat.owner_id != row.user_id
+                    or payer is None
+                    or payer.seats <= len(BillingTeamStore._members(session, row.user_id))
+                ):
+                    raise FundedTrialDenied("no_grant", "This team seat is no longer active.")
             grant = _to_grant(row)
             amount_micros = apply_markup(list_micros, grant.markup_percent)
             existing = session.scalars(
@@ -440,6 +464,8 @@ class FundedTrialStore:
                 )
             ).one_or_none()
             if existing is not None:
+                if (existing.actor_user_id or grant.user_id) != user_id:
+                    raise FundedTrialDenied("no_grant", "This charge belongs to another member.")
                 return _to_charge(existing)
             inactive = grant.inactive_reason(now)
             if inactive is not None:
@@ -478,7 +504,7 @@ class FundedTrialStore:
                 # another by overage still count against the same limit.
                 account_grants = select(SqlFundedTrialGrant.id).where(
                     SqlFundedTrialGrant.workspace_id == current_workspace_id(),
-                    SqlFundedTrialGrant.user_id == user_id,
+                    SqlFundedTrialGrant.user_id == grant.user_id,
                 )
                 open_roots = set(
                     session.scalars(
@@ -506,6 +532,7 @@ class FundedTrialStore:
                 recorded_detail["markup_percent"] = grant.markup_percent
             charge = SqlFundedTrialCharge(
                 id=f"ftc_{uuid.uuid4().hex}",
+                actor_user_id=user_id,
                 grant_id=grant.id,
                 idempotency_key=idempotency_key,
                 kind=kind,
@@ -642,6 +669,70 @@ class FundedTrialStore:
             )
             return [(_to_charge(charge), user_id) for charge, user_id in rows]
 
+    def allocate_report_cents(self, charge_id: str) -> int:
+        """Persist a retry-stable allocation of whole cents from cumulative usage.
+
+        Fractions carry across charges in the same grant. Allocations include
+        in-flight reports, so concurrent workers cannot bill the same fraction.
+        Previously reported legacy charges retain their original rounded amount.
+        """
+
+        def write(session: Session) -> int:
+            row = session.get(SqlFundedTrialCharge, (current_workspace_id(), charge_id))
+            if row is None:
+                raise KeyError(charge_id)
+            grant = session.scalars(
+                select(SqlFundedTrialGrant)
+                .where(
+                    SqlFundedTrialGrant.workspace_id == current_workspace_id(),
+                    SqlFundedTrialGrant.id == row.grant_id,
+                )
+                .with_for_update()
+            ).one()
+            session.refresh(row)
+            if row.status != "settled" or grant.kind != "overage":
+                raise ValueError("Only settled overage charges can be reported")
+            if row.report_cents is not None:
+                return row.report_cents
+            if row.reported_at is not None:
+                return (
+                    0 if row.report_ref == "zero" else ((row.settled_micros or 0) + 9999) // 10000
+                )
+            scope = (
+                SqlFundedTrialCharge.workspace_id == current_workspace_id(),
+                SqlFundedTrialCharge.grant_id == row.grant_id,
+            )
+            micros, cents = session.execute(
+                select(
+                    func.coalesce(func.sum(SqlFundedTrialCharge.settled_micros), 0),
+                    func.coalesce(func.sum(SqlFundedTrialCharge.report_cents), 0),
+                ).where(
+                    *scope,
+                    or_(
+                        SqlFundedTrialCharge.report_cents.is_not(None),
+                        SqlFundedTrialCharge.reported_at.is_not(None),
+                    ),
+                )
+            ).one()
+            legacy = session.execute(
+                select(SqlFundedTrialCharge.settled_micros, SqlFundedTrialCharge.report_ref).where(
+                    *scope,
+                    SqlFundedTrialCharge.report_cents.is_(None),
+                    SqlFundedTrialCharge.reported_at.is_not(None),
+                )
+            )
+            legacy_cents = sum(
+                0 if reference == "zero" else ((amount or 0) + 9999) // 10000
+                for amount, reference in legacy
+            )
+            allocated_cents = max(
+                0, (int(micros) + (row.settled_micros or 0)) // 10000 - int(cents) - legacy_cents
+            )
+            row.report_cents = allocated_cents
+            return allocated_cents
+
+        return run_write_transaction(self._session_immediate, "allocate_usage_report_cents", write)
+
     def mark_reported(self, charge_id: str, *, report_ref: str) -> bool:
         """Record that a charge reached the billing provider; ``False`` if already done."""
         now = self._now()
@@ -664,7 +755,53 @@ class FundedTrialStore:
 
         return run_write_transaction(self._session, "mark_funded_trial_charge_reported", write)
 
-    def recent_charges(self, user_id: str, *, limit: int = 20) -> list[TrialCharge]:
+    def member_usage(self, owner_id: str, period_end: int) -> list[dict[str, Any]]:
+        """Per-person settled and reserved amounts within the team's current period."""
+        with self._session("read_team_usage") as session:
+            actor = func.coalesce(SqlFundedTrialCharge.actor_user_id, owner_id)
+            rows = session.execute(
+                select(
+                    actor,
+                    func.coalesce(func.sum(SqlFundedTrialCharge.settled_micros), 0),
+                    func.coalesce(
+                        func.sum(
+                            case(
+                                (
+                                    SqlFundedTrialCharge.status == "reserved",
+                                    SqlFundedTrialCharge.reserved_micros,
+                                ),
+                                else_=0,
+                            )
+                        ),
+                        0,
+                    ),
+                )
+                .join(
+                    SqlFundedTrialGrant,
+                    (SqlFundedTrialGrant.workspace_id == SqlFundedTrialCharge.workspace_id)
+                    & (SqlFundedTrialGrant.id == SqlFundedTrialCharge.grant_id),
+                )
+                .where(
+                    SqlFundedTrialGrant.workspace_id == current_workspace_id(),
+                    SqlFundedTrialGrant.user_id == owner_id,
+                    SqlFundedTrialGrant.billing_period_end == period_end,
+                    SqlFundedTrialGrant.kind.in_(("period_credit", "overage")),
+                )
+                .group_by(actor)
+                .order_by(actor)
+            )
+            return [
+                {
+                    "user_id": user,
+                    "spent_usd": spent / MICROS_PER_USD,
+                    "reserved_usd": reserved / MICROS_PER_USD,
+                }
+                for user, spent, reserved in rows
+            ]
+
+    def recent_charges(
+        self, user_id: str, *, limit: int = 20, actor_user_id: str | None = None
+    ) -> list[TrialCharge]:
         """Latest charges across all of the account's grants, newest first."""
         with self._session("select_recent_funded_trial_charges") as session:
             grant_ids = select(SqlFundedTrialGrant.id).where(
@@ -676,6 +813,11 @@ class FundedTrialStore:
                 .where(
                     SqlFundedTrialCharge.workspace_id == current_workspace_id(),
                     SqlFundedTrialCharge.grant_id.in_(grant_ids),
+                    *(
+                        [SqlFundedTrialCharge.actor_user_id == actor_user_id]
+                        if actor_user_id
+                        else []
+                    ),
                 )
                 .order_by(SqlFundedTrialCharge.created_at.desc(), SqlFundedTrialCharge.id)
                 .limit(limit)

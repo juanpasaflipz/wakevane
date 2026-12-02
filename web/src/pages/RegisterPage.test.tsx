@@ -180,3 +180,28 @@ describe("RegisterPage v2 (?login-v2=1) flow", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(/invite token/i);
   });
 });
+
+it("preserves a team invitation while sending a new member to email verification", async () => {
+  vi.mocked(accountsApi.register).mockResolvedValue({
+    ok: true,
+    user: { id: "alice", is_admin: false },
+    token: "t",
+    expires_in: 3600,
+    email_verification: { email: "alice@example.test", sent: true },
+  });
+  renderRegisterAt(
+    "?invite=valid&return_to=" + encodeURIComponent("/settings/billing?team_invite=synthetic"),
+  );
+  fillForm("alice", "strong-password", "strong-password");
+  fireEvent.click(screen.getByRole("button", { name: "Create account" }));
+  await waitFor(() =>
+    expect(hrefWrites).toContain("/settings/billing?team_invite=synthetic&verify=sent"),
+  );
+});
+
+it("rejects an external return URL after registration", async () => {
+  renderRegisterAt("?invite=valid&return_to=" + encodeURIComponent("https://external.example/"));
+  fillForm("alice", "strong-password", "strong-password");
+  fireEvent.click(screen.getByRole("button", { name: "Create account" }));
+  await waitFor(() => expect(hrefWrites).toContain("/"));
+});

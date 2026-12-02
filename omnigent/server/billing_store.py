@@ -9,18 +9,33 @@ and settled in :mod:`omnigent.server.funded_trial_store`.
 from __future__ import annotations
 
 import time
+import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from omnigent.db.db_models import SqlBillingAccount, SqlBillingEvent, current_workspace_id
+from omnigent.db.db_models import (
+    SqlBillingAccount,
+    SqlBillingCheckout,
+    SqlBillingEvent,
+    SqlUser,
+    current_workspace_id,
+)
 from omnigent.db.utils import (
     get_or_create_engine,
     make_named_managed_session_maker,
     run_write_transaction,
 )
+
+
+class BillingMembershipError(ValueError):
+    """A team member cannot reserve an independent checkout."""
+
 
 SEAT_STATUSES: frozenset[str] = frozenset({"none", "active", "past_due", "canceled"})
 
@@ -62,6 +77,16 @@ def _to_account(row: SqlBillingAccount) -> BillingAccount:
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
+
+
+@dataclass(frozen=True)
+class PendingCheckout:
+    request_key: str
+    plan: str
+    seats: int
+    expires_at: int
+    url: str | None
+    session_id: str | None = None
 
 
 class BillingStore:
@@ -200,3 +225,99 @@ class BillingStore:
         with self._session("select_billing_event") as session:
             row = session.get(SqlBillingEvent, (current_workspace_id(), event_id))
             return row is not None and row.processed_at is None
+
+    def get_pending_checkout(self, user_id: str) -> PendingCheckout | None:
+        with self._session("read_pending_checkout") as session:
+            row = session.get(SqlBillingCheckout, (current_workspace_id(), user_id))
+            return (
+                PendingCheckout(
+                    row.request_key, row.plan, row.seats, row.expires_at, row.url, row.session_id
+                )
+                if row
+                else None
+            )
+
+    def pending_checkout(self, user_id: str, *, plan: str, seats: int) -> PendingCheckout:
+        """Reserve a stable checkout request before contacting the provider."""
+        now = self._now()
+
+        def write(session: Session) -> PendingCheckout:
+            from omnigent.server.billing_team import seat_for_user
+
+            # Joining a team takes the same user lock. Either the checkout
+            # reservation or membership wins; they cannot both be admitted.
+            session.scalars(
+                select(SqlUser)
+                .where(
+                    SqlUser.workspace_id == current_workspace_id(),
+                    SqlUser.id == user_id,
+                )
+                .with_for_update()
+            ).first()
+            if seat_for_user(session, user_id) is not None:
+                raise BillingMembershipError("Only the team owner can manage billing.")
+            row = session.scalars(
+                select(SqlBillingCheckout)
+                .where(
+                    SqlBillingCheckout.workspace_id == current_workspace_id(),
+                    SqlBillingCheckout.user_id == user_id,
+                )
+                .with_for_update()
+            ).first()
+            if row is None:
+                row = SqlBillingCheckout(
+                    user_id=user_id,
+                    request_key="checkout_" + uuid.uuid4().hex,
+                    plan=plan,
+                    seats=seats,
+                    expires_at=now + 3600,
+                    url=None,
+                )
+                session.add(row)
+            return PendingCheckout(
+                row.request_key, row.plan, row.seats, row.expires_at, row.url, row.session_id
+            )
+
+        try:
+            return run_write_transaction(self._session_immediate, "reserve_checkout", write)
+        except IntegrityError:
+            # Two first requests can race to create the user's unique row.
+            return run_write_transaction(self._session_immediate, "reserve_checkout_retry", write)
+
+    def save_checkout_url(
+        self, user_id: str, *, request_key: str, url: str, session_id: str
+    ) -> None:
+        with self._session("save_checkout_url") as session:
+            session.execute(
+                update(SqlBillingCheckout)
+                .where(
+                    SqlBillingCheckout.workspace_id == current_workspace_id(),
+                    SqlBillingCheckout.user_id == user_id,
+                    SqlBillingCheckout.request_key == request_key,
+                )
+                .values(url=url, session_id=session_id)
+            )
+
+    def clear_checkout(self, user_id: str, *, request_key: str | None = None) -> None:
+        with self._session("clear_completed_checkout") as session:
+            session.execute(
+                delete(SqlBillingCheckout).where(
+                    SqlBillingCheckout.workspace_id == current_workspace_id(),
+                    SqlBillingCheckout.user_id == user_id,
+                    *([SqlBillingCheckout.request_key == request_key] if request_key else []),
+                )
+            )
+
+    @contextmanager
+    def subscription_change_lock(self, user_id: str) -> Iterator[Session]:
+        """Serialize owner changes without retrying an external provider operation."""
+        with self._session_immediate("serialize_subscription_change") as session:
+            session.scalars(
+                select(SqlBillingAccount)
+                .where(
+                    SqlBillingAccount.workspace_id == current_workspace_id(),
+                    SqlBillingAccount.user_id == user_id,
+                )
+                .with_for_update()
+            ).one()
+            yield session

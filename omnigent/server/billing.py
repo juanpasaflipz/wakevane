@@ -15,6 +15,10 @@ release feature is on.
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
+import json
 import logging
 import os
 import time
@@ -22,7 +26,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from omnigent.server.billing_store import BillingAccount, BillingStore
+from omnigent.server.billing_store import BillingAccount, BillingMembershipError, BillingStore
 from omnigent.server.billing_stripe import StripeGateway, SubscriptionState, subscription_state
 from omnigent.server.funded_trial_store import (
     CAPABILITIES,
@@ -85,6 +89,7 @@ class BillingConfig:
 
     :param plans: Plan key → terms. The first plan is the default offer.
     :param price_usage: Stripe metered price id for overage (cents).
+    :param portal_configuration: Stripe portal configuration id, or its account default.
     :param meter_event_name: Stripe meter event name receiving overage cents.
     :param markup_percent: Added to list prices on subscription grants.
     :param default_overage_cap_micros: Cap offered when a user enables overage.
@@ -96,6 +101,7 @@ class BillingConfig:
 
     plans: Mapping[str, PlanTerms] = field(default_factory=dict)
     price_usage: str = ""
+    portal_configuration: str | None = None
     meter_event_name: str = "wakevane_overage_cents"
     markup_percent: int = 20
     default_overage_cap_micros: int = 50 * MICROS_PER_USD
@@ -120,6 +126,9 @@ class BillingConfig:
         return cls(
             plans=plans,
             price_usage=str(raw.get("price_usage") or ""),
+            portal_configuration=str(raw["portal_configuration"])
+            if raw.get("portal_configuration")
+            else None,
             meter_event_name=str(raw.get("meter_event_name", defaults.meter_event_name)),
             markup_percent=int(raw.get("markup_percent", defaults.markup_percent)),
             default_overage_cap_micros=_usd_to_micros(
@@ -141,7 +150,7 @@ class BillingConfig:
 
         return cls.from_mapping(json.loads(text) if text else {}, base_url=base_url)
 
-    def validate(self) -> None:
+    def validate(self, *, environ: Mapping[str, str] | None = None) -> None:
         """Refuse to start with unpriced plans; mirrors the trial's unpriced-model rule."""
         if not self.plans:
             raise ValueError("OMNIGENT_BILLING_CONFIG must define at least one plan")
@@ -156,6 +165,10 @@ class BillingConfig:
             raise ValueError("Billing markup cannot be negative")
         if not self.base_url:
             raise ValueError("Billing needs a base_url (or OMNIGENT_ACCOUNTS_BASE_URL)")
+        if environ is not None:
+            for name in (self.secret_key_env, self.webhook_secret_env):
+                if not environ.get(name, "").strip():
+                    raise ValueError(f"{name} is required for billing")
 
     @property
     def default_plan(self) -> PlanTerms:
@@ -183,6 +196,9 @@ class BillingPolicy:
         self.gateway = gateway
         self._environ = environ if environ is not None else os.environ
         self._clock = clock
+        from omnigent.server.billing_team import BillingTeamStore
+
+        self.team = BillingTeamStore(store.storage_location, clock=clock) if store else None
 
     def _now(self) -> int:
         return int(self._clock())
@@ -207,6 +223,14 @@ class BillingPolicy:
             return None
         return self.store.get_account(user_id)
 
+    def funding_owner(self, user_id: str) -> str:
+        membership = self.team.membership(user_id) if self.team else None
+        return str(membership["owner_id"]) if membership else user_id
+
+    def _require_owner(self, user_id: str) -> None:
+        if self.funding_owner(user_id) != user_id:
+            raise BillingError("owner_required", "Only your team owner can manage billing.")
+
     def funding_grants(self, user_id: str) -> list[TrialGrant]:
         """Subscription grants that may fund new work now, in spending order.
 
@@ -216,6 +240,7 @@ class BillingPolicy:
         """
         if not self.enabled or self.store is None or self.ledger is None:
             return []
+        user_id = self.funding_owner(user_id)
         account = self.store.get_account(user_id)
         now = self._now()
         if account is None or not account.in_period(now):
@@ -242,7 +267,7 @@ class BillingPolicy:
 
     def denial_reason(self, user_id: str) -> str:
         """Why the account cannot spend on a subscription right now."""
-        account = self.account(user_id)
+        account = self.account(self.funding_owner(user_id))
         now = self._now()
         if account is None or account.seat_status in {"none", "canceled"}:
             return "subscription_required"
@@ -265,13 +290,21 @@ class BillingPolicy:
             }
             for plan in self.config.plans.values()
         ]
-        base = {
+        base: dict[str, Any] = {
             "enabled": self.enabled,
             "plans": plans,
             "markup_percent": self.config.markup_percent,
             "default_overage_cap_usd": self.config.default_overage_cap_micros / MICROS_PER_USD,
             "grace_days": self.config.grace_days,
         }
+        caller_id = user_id
+        user_id = self.funding_owner(user_id)
+        is_owner = user_id == caller_id
+        base["team"] = self.team.summary(caller_id) if self.team else None
+        base["can_manage_billing"] = is_owner
+        base["pending_checkout"] = bool(
+            is_owner and self.store and self.store.get_pending_checkout(user_id)
+        )
         account = self.account(user_id)
         if account is None or self.ledger is None:
             return {**base, "seat_status": "none", "plan": None}
@@ -304,10 +337,14 @@ class BillingPolicy:
                 "cap_usd": account.overage_cap_micros / MICROS_PER_USD,
                 **(figures(overage) or {}),
             },
-            "portal_available": bool(account.stripe_customer_id),
+            "portal_available": is_owner and bool(account.stripe_customer_id),
+            "member_usage": self.ledger.member_usage(user_id, account.period_end or 0)
+            if is_owner
+            else [],
             "recent_charges": [
                 {
                     "id": charge.id,
+                    "user_id": charge.actor_user_id or user_id,
                     "kind": charge.kind,
                     "status": charge.status,
                     "reserved_usd": charge.reserved_micros / MICROS_PER_USD,
@@ -318,7 +355,9 @@ class BillingPolicy:
                     ),
                     "created_at": charge.created_at,
                 }
-                for charge in self.ledger.recent_charges(user_id, limit=10)
+                for charge in self.ledger.recent_charges(
+                    user_id, limit=10, actor_user_id=None if is_owner else caller_id
+                )
             ],
         }
 
@@ -326,6 +365,7 @@ class BillingPolicy:
 
     def checkout_url(self, user_id: str, *, plan_key: str | None, seats: int | None) -> str:
         """Start a Checkout Session for a new seat subscription."""
+        self._require_owner(user_id)
         store, _, gateway = self._require()
         plan = self.config.plans.get(plan_key or self.config.default_plan.key)
         if plan is None:
@@ -334,19 +374,96 @@ class BillingPolicy:
         if account is not None and account.seat_status in {"active", "past_due"}:
             raise BillingError("already_subscribed", "This account already holds a seat.")
         quantity = max(plan.min_seats, seats or plan.min_seats)
-        return gateway.create_checkout_session(
-            user_id=user_id,
-            customer_id=account.stripe_customer_id if account is not None else None,
-            price_seat=plan.price_seat,
-            price_usage=self.config.price_usage,
-            seats=quantity,
-            success_url=f"{self.config.base_url}/settings/billing?checkout=success",
-            cancel_url=f"{self.config.base_url}/settings/billing?checkout=canceled",
-            metadata={"wakevane_user_id": user_id, "wakevane_plan": plan.key},
+        try:
+            pending = store.pending_checkout(user_id, plan=plan.key, seats=quantity)
+        except BillingMembershipError as exc:
+            raise BillingError("owner_required", str(exc)) from exc
+        account = store.get_account(user_id)
+        if account is not None and account.seat_status in {"active", "past_due"}:
+            raise BillingError("already_subscribed", "This account already holds a seat.")
+        checkout = gateway.retrieve_checkout(pending.session_id) if pending.session_id else None
+        if checkout is None:
+            original_plan = self.config.plans.get(pending.plan)
+            if original_plan is None:
+                raise BillingError(
+                    "checkout_pending", "The pending checkout needs operator review."
+                )
+            checkout = gateway.create_checkout_session(
+                user_id=user_id,
+                customer_id=account.stripe_customer_id if account is not None else None,
+                price_seat=original_plan.price_seat,
+                price_usage=self.config.price_usage,
+                seats=pending.seats,
+                success_url=f"{self.config.base_url}/settings/billing?checkout=success",
+                cancel_url=f"{self.config.base_url}/settings/billing?checkout=canceled",
+                metadata={"wakevane_user_id": user_id, "wakevane_plan": pending.plan},
+                request_key=pending.request_key,
+                expires_at=pending.expires_at,
+            )
+        if checkout.status == "expired":
+            store.clear_checkout(user_id, request_key=pending.request_key)
+            return self.checkout_url(user_id, plan_key=plan_key, seats=seats)
+        if checkout.status == "complete":
+            if checkout.subscription_id:
+                self.apply_subscription(
+                    user_id,
+                    gateway.retrieve_subscription(checkout.subscription_id),
+                    plan_key=pending.plan,
+                )
+            raise BillingError(
+                "checkout_pending",
+                "Payment was submitted. Refresh billing status; do not pay again.",
+            )
+        if not checkout.url:
+            raise BillingError("checkout_pending", "Checkout is awaiting payment confirmation.")
+        store.save_checkout_url(
+            user_id, request_key=pending.request_key, url=checkout.url, session_id=checkout.id
         )
+        if pending.plan != plan.key or pending.seats != quantity:
+            raise BillingError(
+                "checkout_pending",
+                f"A checkout for {pending.plan} ({pending.seats} seats) is pending. "
+                "Resume that selection or wait for the checkout to expire within an hour.",
+            )
+        return checkout.url
+
+    def cancel_checkout(self, user_id: str) -> dict[str, Any]:
+        self._require_owner(user_id)
+        store, _, gateway = self._require()
+        pending = store.get_pending_checkout(user_id)
+        if pending is None:
+            return self.summary(user_id)
+        if not pending.session_id:
+            self.checkout_url(user_id, plan_key=pending.plan, seats=pending.seats)
+            pending = store.get_pending_checkout(user_id)
+        if pending is None or not pending.session_id:
+            raise BillingError(
+                "checkout_pending", "Checkout is still being reconciled. Refresh status."
+            )
+        checkout = gateway.retrieve_checkout(pending.session_id)
+        if checkout.status == "open":
+            checkout = gateway.expire_checkout(pending.session_id)
+        if checkout.status == "complete":
+            if checkout.subscription_id:
+                self.apply_subscription(
+                    user_id,
+                    gateway.retrieve_subscription(checkout.subscription_id),
+                    plan_key=pending.plan,
+                )
+            raise BillingError(
+                "already_subscribed",
+                "Payment already completed. Manage the subscription through billing.",
+            )
+        if checkout.status != "expired":
+            raise BillingError(
+                "checkout_pending", "Checkout is still being reconciled. Refresh status."
+            )
+        store.clear_checkout(user_id, request_key=pending.request_key)
+        return self.summary(user_id)
 
     def portal_url(self, user_id: str) -> str:
         """Open the customer portal for card, cancel and seat changes."""
+        self._require_owner(user_id)
         store, _, gateway = self._require()
         account = store.get_account(user_id)
         if account is None or not account.stripe_customer_id:
@@ -354,10 +471,12 @@ class BillingPolicy:
         return gateway.create_portal_session(
             customer_id=account.stripe_customer_id,
             return_url=f"{self.config.base_url}/settings/billing",
+            configuration_id=self.config.portal_configuration,
         )
 
     def set_overage(self, user_id: str, *, enabled: bool, cap_usd: float | None) -> BillingAccount:
         """Change the account's overage opt-in and cap; new holds see it immediately."""
+        self._require_owner(user_id)
         store, ledger, _ = self._require()
         account = store.get_account(user_id)
         if account is None:
@@ -374,6 +493,128 @@ class BillingPolicy:
         )
         self._sync_overage_grant(account, ledger)
         return account
+
+    def preview_seats(self, user_id: str, seats: int) -> dict[str, Any]:
+        self._require_owner(user_id)
+        _, _, gateway = self._require()
+        account = self.account(user_id)
+        if (
+            account is None
+            or account.seat_status != "active"
+            or not account.stripe_subscription_id
+        ):
+            raise BillingError("subscription_required", "An active subscription is required.")
+        plan = self.config.plans[account.plan]
+        if not plan.min_seats <= seats <= 500:
+            raise BillingError("invalid_seats", f"Choose between {plan.min_seats} and 500 seats.")
+        team = self.team.summary(user_id) if self.team else {"assigned": 1, "reserved": 0}
+        if seats < team["assigned"] + team["reserved"]:
+            raise BillingError(
+                "invalid_seats", "Remove members or revoke invitations before reducing seats."
+            )
+        now = self._now()
+        try:
+            preview = dict(
+                gateway.preview_seats(
+                    account.stripe_subscription_id,
+                    price_seat=plan.price_seat,
+                    seats=seats,
+                    proration_date=now,
+                )
+            )
+        except ValueError as exc:
+            raise BillingError("invalid_seats", str(exc)) from None
+        data = {
+            **preview,
+            "user_id": user_id,
+            "subscription_id": account.stripe_subscription_id,
+            "plan": plan.key,
+            "seats": seats,
+            "proration_date": now,
+            "expires_at": now + 300,
+        }
+        encoded = base64.urlsafe_b64encode(json.dumps(data, sort_keys=True).encode()).decode()
+        signature = hmac.new(
+            self._webhook_secret().encode(), encoded.encode(), hashlib.sha256
+        ).hexdigest()
+        return {
+            **preview,
+            "seats": seats,
+            "expires_at": data["expires_at"],
+            "quote": encoded + "." + signature,
+        }
+
+    def confirm_seats(self, user_id: str, quote: str) -> dict[str, Any]:
+        self._require_owner(user_id)
+        store, _, gateway = self._require()
+        try:
+            encoded, signature = quote.rsplit(".", 1)
+            expected = hmac.new(
+                self._webhook_secret().encode(), encoded.encode(), hashlib.sha256
+            ).hexdigest()
+            if not hmac.compare_digest(signature, expected):
+                raise ValueError("invalid signature")
+            data = json.loads(base64.urlsafe_b64decode(encoded))
+            if data["user_id"] != user_id or data["expires_at"] <= self._now():
+                raise ValueError("expired quote")
+        except (ValueError, KeyError, TypeError):
+            raise BillingError(
+                "invalid_seats", "This quote is invalid or expired. Preview the change again."
+            ) from None
+        with store.subscription_change_lock(user_id) as session:
+            account = store._account_row(session, user_id)
+            if (
+                account is None
+                or account.stripe_subscription_id != data["subscription_id"]
+                or account.seat_status != "active"
+            ):
+                raise BillingError("invalid_seats", "Your subscription changed. Preview again.")
+            current = gateway.retrieve_subscription(data["subscription_id"])
+            result: Mapping[str, Any]
+            if current.seats == data["seats"]:
+                result = {"state": current, "pending": False, "invoice_url": None}
+            else:
+                if current.seats != data["current_seats"] or current.status != "active":
+                    raise BillingError(
+                        "invalid_seats", "Your subscription changed. Preview again."
+                    )
+                required = (
+                    1
+                    + len(self.team._members(session, user_id))
+                    + len(self.team._invites(session, user_id))
+                    if self.team
+                    else 1
+                )
+                if data["seats"] < required:
+                    raise BillingError(
+                        "invalid_seats", "Remove members or invitations before reducing seats."
+                    )
+                try:
+                    fresh = gateway.preview_seats(
+                        data["subscription_id"],
+                        price_seat=self.config.plans[data["plan"]].price_seat,
+                        seats=data["seats"],
+                        proration_date=data["proration_date"],
+                    )
+                except ValueError as exc:
+                    raise BillingError("invalid_seats", str(exc)) from None
+                if any(fresh[key] != data[key] for key in ("amount_due", "currency", "item_id")):
+                    raise BillingError(
+                        "invalid_seats", "The price changed. Preview again before confirming."
+                    )
+                result = gateway.update_seats(
+                    data["subscription_id"],
+                    item_id=data["item_id"],
+                    seats=data["seats"],
+                    proration_date=data["proration_date"],
+                    request_key="seat_change_" + hashlib.sha256(quote.encode()).hexdigest(),
+                )
+        self.apply_subscription(user_id, result["state"], plan_key=data["plan"])
+        return {
+            "summary": self.summary(user_id),
+            "pending": result["pending"],
+            "invoice_url": result["invoice_url"],
+        }
 
     # ── Webhooks ──────────────────────────────────────────────────────
 
@@ -419,7 +660,7 @@ class BillingPolicy:
         return True
 
     def _on_invoice(self, event_type: str, invoice: Mapping[str, Any]) -> bool:
-        store, ledger, gateway = self._require()
+        store, _, gateway = self._require()
         subscription_id = _invoice_subscription_id(invoice)
         if subscription_id is None:
             return False
@@ -432,17 +673,17 @@ class BillingPolicy:
             _logger.warning("Ignoring %s for unknown subscription %s", event_type, subscription_id)
             return False
         plan_key = account.plan if account is not None else state.metadata.get("wakevane_plan", "")
-        if event_type == "invoice.paid":
-            self.apply_subscription(user_id, state, plan_key=plan_key)
-            return True
-        account = store.upsert_account(user_id, seat_status="past_due")
-        # Period credit stays usable; metered overage stops until payment succeeds.
-        ledger.revoke_grants(user_id, kinds=("overage",), actor_id=None)
+        # Deliveries can arrive after payment recovery or a later billing period.
+        self.apply_subscription(user_id, state, plan_key=plan_key)
         return True
 
     def _on_subscription(self, subscription: Mapping[str, Any], *, deleted: bool) -> bool:
-        store, _, _ = self._require()
-        state = subscription_state(subscription)
+        store, _, gateway = self._require()
+        state = (
+            subscription_state(subscription)
+            if deleted
+            else gateway.retrieve_subscription(str(subscription["id"]))
+        )
         if deleted:
             state = SubscriptionState(
                 id=state.id,
@@ -481,6 +722,17 @@ class BillingPolicy:
             plan = self.config.default_plan
         seat_status = _SEAT_STATUS_BY_STRIPE.get(state.status, "none")
         existing = store.get_account(user_id)
+        if (
+            existing is not None
+            and existing.stripe_subscription_id
+            and existing.stripe_subscription_id != state.id
+        ):
+            if seat_status != "active":
+                return existing
+            if existing.seat_status in {"active", "past_due"}:
+                raise BillingError(
+                    "conflicting_subscription", "This account already has another subscription."
+                )
         fields: dict[str, Any] = {
             "stripe_customer_id": state.customer_id,
             "stripe_subscription_id": state.id,
@@ -495,22 +747,43 @@ class BillingPolicy:
             fields["overage_cap_micros"] = self.config.default_overage_cap_micros
             fields["overage_enabled"] = False
         account = store.upsert_account(user_id, **fields)
+        if self.team:
+            self.team.reconcile_capacity(user_id)
+        if seat_status in {"active", "past_due"}:
+            store.clear_checkout(user_id)
         if seat_status == "canceled":
             ledger.revoke_grants(user_id, kinds=SUBSCRIPTION_GRANT_KINDS, actor_id=None)
             return account
         if seat_status == "active" and account.period_end and account.period_end > self._now():
+            prior_credit = ledger.get_grant(user_id, "period_credit")
+            allowance = plan.included_credit_micros * account.seats
+            if prior_credit and prior_credit.billing_period_end == account.period_end:
+                allowance = prior_credit.allowance_micros
+                if existing and existing.seats != account.seats:
+                    period_length = max(
+                        1, account.period_end - (account.period_start or self._now())
+                    )
+                    remaining = max(0, min(period_length, account.period_end - self._now()))
+                    allowance = max(
+                        0,
+                        allowance
+                        + (account.seats - existing.seats)
+                        * plan.included_credit_micros
+                        * remaining
+                        // period_length,
+                    )
             ledger.upsert_grant(
                 user_id,
                 kind="period_credit",
                 billing_period_end=account.period_end,
-                allowance_micros=plan.included_credit_micros,
+                allowance_micros=allowance,
                 expires_at=account.period_end,
                 capabilities=CAPABILITIES,
                 max_concurrent_roots=plan.max_concurrent_roots,
                 markup_percent=self.config.markup_percent,
                 actor_id=None,
             )
-            self._sync_overage_grant(account, ledger)
+        self._sync_overage_grant(account, ledger)
         return account
 
     def _sync_overage_grant(self, account: BillingAccount, ledger: FundedTrialStore) -> None:
@@ -553,7 +826,7 @@ class BillingPolicy:
                     "Overage charge %s has no billing customer; left unreported", charge.id
                 )
                 continue
-            cents = -(-(charge.settled_micros or 0) // 10_000)
+            cents = ledger.allocate_report_cents(charge.id)
             if cents <= 0:
                 ledger.mark_reported(charge.id, report_ref="zero")
                 continue

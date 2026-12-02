@@ -5,6 +5,8 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
+import { BillingTeamSection } from "./BillingTeamSection";
+import { BillingSeatChange } from "./BillingSeatChange";
 import { useSearchParams } from "@/lib/routing";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -13,6 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import { SettingsLabel } from "@/components/SettingsLabel";
 import {
   getBillingSummary,
+  cancelPendingCheckout,
   openPortal,
   seatStatusLabel,
   setOverage,
@@ -45,6 +48,10 @@ function periodEnd(summary: BillingSummary): string | null {
 
 export function BillingSection() {
   const [params] = useSearchParams();
+  const checkout = params.get("checkout");
+  const verified = params.get("verified");
+  const verificationCredit = params.get("credit");
+  const verificationSent = params.get("verify");
   const [summary, setSummary] = useState<BillingSummary | "loading" | "error">("loading");
   // Welcome / operator trial credit lives in the funded-trial ledger, not the
   // seat; a failed lookup only hides the panel and never blocks billing.
@@ -52,6 +59,7 @@ export function BillingSection() {
   const [account, setAccount] = useState<CurrentAccount | null>(null);
   const [resending, setResending] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [seatQuantities, setSeatQuantities] = useState<Record<string, number>>({});
   const [capDraft, setCapDraft] = useState<string>("");
 
   const reload = useCallback(async () => {
@@ -68,28 +76,51 @@ export function BillingSection() {
     } else {
       setSummary("error");
     }
+    return billing.status === "fulfilled" ? billing.value : null;
   }, []);
 
   useEffect(() => {
-    void reload();
-  }, [reload]);
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let attempts = 0;
+    const refresh = async () => {
+      const current = await reload();
+      attempts += 1;
+      if (
+        !stopped &&
+        checkout === "success" &&
+        attempts < 30 &&
+        current?.seat_status !== "active" &&
+        current?.seat_status !== "past_due"
+      ) {
+        timer = setTimeout(() => void refresh(), 2000);
+      }
+    };
+    void refresh();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [checkout, reload]);
 
   useEffect(() => {
-    const checkout = params.get("checkout");
     if (checkout === "success") toast.success("Thanks! Your seat is being activated.");
-    if (checkout === "canceled") toast.message("Checkout canceled. Nothing was charged.");
-    const verified = params.get("verified");
-    if (verified === "1" && params.get("credit") === "0") {
-      toast.message("Email confirmed. This mailbox already received a trial credit.");
+    if (checkout === "canceled") toast.message("Checkout canceled.");
+    if (verified === "1" && verificationCredit === "0") {
+      toast.message("Email confirmed. No new trial credit was issued. You can subscribe below.");
     } else if (verified === "1") {
       toast.success("Email confirmed. Your trial credit is ready.");
     } else if (verified === "expired") {
       toast.error("That confirmation link has expired or was already used. Send a new one below.");
     }
-    if (params.get("verify") === "sent") {
-      toast.message("Check your inbox for the confirmation link.");
+    if (verificationSent === "sent") {
+      toast.message(
+        "Check your inbox for the confirmation link. Then return here to join your team.",
+      );
+    } else if (verificationSent === "failed") {
+      toast.error("The confirmation email could not be sent. Use Resend link to try again.");
     }
-  }, [params]);
+  }, [checkout, verified, verificationCredit, verificationSent]);
 
   const onResend = useCallback(async () => {
     setResending(true);
@@ -99,10 +130,10 @@ export function BillingSection() {
     else toast.error(result.error);
   }, []);
 
-  const onCheckout = useCallback(async (plan: string) => {
+  const onCheckout = useCallback(async (plan: string, seats?: number) => {
     setBusy(true);
     try {
-      window.location.href = await startCheckout(plan);
+      window.location.href = await startCheckout(plan, seats);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Could not start checkout.");
       setBusy(false);
@@ -156,6 +187,7 @@ export function BillingSection() {
   }
 
   const subscribed = summary.seat_status === "active" || summary.seat_status === "past_due";
+  const activationPending = checkout === "success" && !subscribed;
   const credit = summary.credit ?? null;
   const overage = summary.overage;
   const ends = periodEnd(summary);
@@ -166,6 +198,15 @@ export function BillingSection() {
 
   return (
     <div className="space-y-8" data-testid="billing-section">
+      {activationPending && (
+        <div role="status" className="rounded-lg border p-4 text-sm">
+          Waiting for payment confirmation. Your seat will appear here once it is activated. If this
+          takes more than a minute, refresh the status. Do not pay again.
+          <Button variant="link" onClick={() => void reload()}>
+            Refresh status
+          </Button>
+        </div>
+      )}
       {pendingCredit && (
         <section className="space-y-3" data-testid="billing-verify-email">
           <SettingsLabel
@@ -244,15 +285,36 @@ export function BillingSection() {
           {!subscribed && (
             <div className="flex flex-wrap gap-2 pt-2">
               {summary.plans.map((plan) => (
-                <Button
-                  key={plan.key}
-                  disabled={busy}
-                  onClick={() => void onCheckout(plan.key)}
-                  componentId={`billing.subscribe.${plan.key}`}
-                >
-                  Subscribe to {plan.key}
-                  {plan.min_seats > 1 ? ` (${plan.min_seats}+ seats)` : ""}
-                </Button>
+                <div key={plan.key} className="flex items-center gap-2">
+                  <Input
+                    type="number"
+                    min={plan.min_seats}
+                    max={500}
+                    step={1}
+                    aria-label={`${plan.key} seat quantity`}
+                    className="w-24"
+                    value={seatQuantities[plan.key] ?? plan.min_seats}
+                    onChange={(event) =>
+                      setSeatQuantities((current) => ({
+                        ...current,
+                        [plan.key]: Math.max(
+                          plan.min_seats,
+                          Math.min(500, Math.trunc(Number(event.target.value)) || plan.min_seats),
+                        ),
+                      }))
+                    }
+                  />
+                  <Button
+                    disabled={busy || activationPending}
+                    onClick={() =>
+                      void onCheckout(plan.key, seatQuantities[plan.key] ?? plan.min_seats)
+                    }
+                    componentId={`billing.subscribe.${plan.key}`}
+                  >
+                    Subscribe to {plan.key}
+                    {plan.min_seats > 1 ? ` (${plan.min_seats}+ seats)` : ""}
+                  </Button>
+                </div>
               ))}
             </div>
           )}
@@ -301,7 +363,40 @@ export function BillingSection() {
         </section>
       )}
 
-      {subscribed && overage && (
+      {summary.seat_status === "active" && summary.can_manage_billing !== false && (
+        <BillingSeatChange
+          seats={summary.seats ?? 1}
+          minimum={summary.plans.find((plan) => plan.key === summary.plan)?.min_seats ?? 1}
+          reload={reload}
+        />
+      )}
+      {summary.pending_checkout && summary.can_manage_billing !== false && (
+        <Button
+          variant="outline"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await cancelPendingCheckout();
+              await reload();
+            } catch (error) {
+              toast.error(error instanceof Error ? error.message : "Could not close checkout.");
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          Close unpaid checkout
+        </Button>
+      )}
+      <BillingTeamSection
+        team={summary.team}
+        currentUserId={account?.id}
+        invitation={params.get("team_invite")}
+        reload={reload}
+      />
+
+      {subscribed && overage && summary.can_manage_billing !== false && (
         <section className="space-y-3">
           <SettingsLabel
             label="Overage"
@@ -353,6 +448,24 @@ export function BillingSection() {
         </section>
       )}
 
+      {summary.can_manage_billing !== false && !!summary.member_usage?.length && (
+        <section className="space-y-2" aria-label="Usage by member">
+          <SettingsLabel
+            label="Usage by member"
+            description="Team usage in the current billing period."
+          />
+          <ul className="divide-y rounded-lg border text-sm">
+            {summary.member_usage.map((member) => (
+              <li key={member.user_id} className="flex justify-between p-3">
+                <span>{member.user_id}</span>
+                <span>
+                  {usd(member.spent_usd)} spent · {usd(member.reserved_usd)} on hold
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {summary.recent_charges && summary.recent_charges.length > 0 && (
         <section className="space-y-3">
           <SettingsLabel
@@ -364,6 +477,7 @@ export function BillingSection() {
               <li key={charge.id} className="flex items-center justify-between px-4 py-2">
                 <span className="text-muted-foreground">
                   {new Date(charge.created_at * 1000).toLocaleString()} · {charge.kind}
+                  {charge.user_id ? ` · ${charge.user_id}` : ""}
                 </span>
                 <span>
                   {charge.status === "settled"

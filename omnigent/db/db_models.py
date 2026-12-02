@@ -674,6 +674,8 @@ class SqlFundedTrialCharge(OmnigentBase):
     settled_at: Mapped[int | None] = mapped_column(Integer, nullable=True)
     reported_at: Mapped[int | None] = mapped_column(Integer, nullable=True)
     report_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    report_cents: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    actor_user_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
     __table_args__ = (
         CheckConstraint(
@@ -712,6 +714,53 @@ class SqlFundedTrialEvent(OmnigentBase):
     __table_args__ = (
         Index("ix_funded_trial_events_user", "workspace_id", "user_id", "created_at"),
     )
+
+
+class SqlBillingSeat(OmnigentBase):
+    __tablename__ = "billing_seats"
+    workspace_id: Mapped[int] = mapped_column(
+        BigInteger, primary_key=True, default=current_workspace_id, server_default="0"
+    )
+    user_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    user_generation: Mapped[str] = mapped_column(String(32), nullable=False)
+    owner_generation: Mapped[str] = mapped_column(String(32), nullable=False)
+    generation: Mapped[str] = mapped_column(String(32), nullable=False)
+    joined_at: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class SqlBillingInvite(OmnigentBase):
+    __tablename__ = "billing_invites"
+    workspace_id: Mapped[int] = mapped_column(
+        BigInteger, primary_key=True, default=current_workspace_id, server_default="0"
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    owner_generation: Mapped[str] = mapped_column(String(32), nullable=False)
+    email: Mapped[str] = mapped_column(String(254), nullable=False)
+    created_at: Mapped[int] = mapped_column(Integer, nullable=False)
+    expires_at: Mapped[int] = mapped_column(Integer, nullable=False)
+    used_at: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class SqlBillingCheckout(OmnigentBase):
+    """One durable pending checkout per user, shared across request workers."""
+
+    __tablename__ = "billing_checkouts"
+    workspace_id: Mapped[int] = mapped_column(
+        BigInteger,
+        primary_key=True,
+        nullable=False,
+        server_default="0",
+        default=current_workspace_id,
+    )
+    user_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    request_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    session_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    plan: Mapped[str] = mapped_column(String(32), nullable=False)
+    seats: Mapped[int] = mapped_column(Integer, nullable=False)
+    expires_at: Mapped[int] = mapped_column(Integer, nullable=False)
+    url: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class SqlBillingAccount(OmnigentBase):

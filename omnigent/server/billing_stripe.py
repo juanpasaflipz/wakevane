@@ -27,6 +27,26 @@ class SubscriptionState:
     metadata: Mapping[str, str] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class CheckoutState:
+    id: str
+    url: str | None
+    status: str
+    subscription_id: str | None = None
+
+
+def checkout_state(session: Mapping[str, Any]) -> CheckoutState:
+    subscription = session.get("subscription")
+    if isinstance(subscription, Mapping):
+        subscription = subscription.get("id")
+    return CheckoutState(
+        str(session["id"]),
+        str(session["url"]) if session.get("url") else None,
+        str(session.get("status") or "open"),
+        str(subscription) if subscription else None,
+    )
+
+
 class StripeGateway(Protocol):
     """Operations the billing policy performs against Stripe."""
 
@@ -41,10 +61,20 @@ class StripeGateway(Protocol):
         success_url: str,
         cancel_url: str,
         metadata: Mapping[str, str],
-    ) -> str:
-        """Return the hosted Checkout URL for a new seat subscription."""
+        request_key: str,
+        expires_at: int,
+    ) -> CheckoutState:
+        """Create or replay a hosted subscription checkout."""
 
-    def create_portal_session(self, *, customer_id: str, return_url: str) -> str:
+    def retrieve_checkout(self, session_id: str) -> CheckoutState:
+        """Reconcile checkout before creating another subscription."""
+
+    def expire_checkout(self, session_id: str) -> CheckoutState:
+        """Expire an unpaid checkout before allowing another purchase or team join."""
+
+    def create_portal_session(
+        self, *, customer_id: str, return_url: str, configuration_id: str | None = None
+    ) -> str:
         """Return the hosted customer portal URL."""
 
     def construct_event(self, payload: bytes, signature: str, secret: str) -> Mapping[str, Any]:
@@ -52,6 +82,22 @@ class StripeGateway(Protocol):
 
     def retrieve_subscription(self, subscription_id: str) -> SubscriptionState:
         """Fetch a subscription's status, seats and current period."""
+
+    def preview_seats(
+        self, subscription_id: str, *, price_seat: str, seats: int, proration_date: int
+    ) -> Mapping[str, Any]:
+        """Preview the invoice and current quantity for an owner-confirmed change."""
+
+    def update_seats(
+        self,
+        subscription_id: str,
+        *,
+        item_id: str,
+        seats: int,
+        proration_date: int,
+        request_key: str,
+    ) -> Mapping[str, Any]:
+        """Apply paid pending updates; return subscription and invoice status."""
 
     def create_meter_event(
         self, *, event_name: str, customer_id: str, value: int, identifier: str
@@ -119,7 +165,9 @@ class StripeSdkGateway:
         success_url: str,
         cancel_url: str,
         metadata: Mapping[str, str],
-    ) -> str:
+        request_key: str,
+        expires_at: int,
+    ) -> CheckoutState:
         params: dict[str, Any] = {
             "mode": "subscription",
             "client_reference_id": user_id,
@@ -132,16 +180,39 @@ class StripeSdkGateway:
             "subscription_data": {"metadata": dict(metadata)},
             "success_url": success_url,
             "cancel_url": cancel_url,
+            "expires_at": expires_at,
         }
         if customer_id:
             params["customer"] = customer_id
-        session = self._client.v1.checkout.sessions.create(params)
-        return str(session.url)
+        try:
+            session = self._client.v1.checkout.sessions.create(
+                params, options={"idempotency_key": request_key}
+            )
+        except self._stripe.InvalidRequestError as exc:
+            # A cached successful creation is replayed before parameter validation.
+            import time
 
-    def create_portal_session(self, *, customer_id: str, return_url: str) -> str:
-        session = self._client.v1.billing_portal.sessions.create(
-            {"customer": customer_id, "return_url": return_url}
+            if exc.param == "expires_at" and expires_at <= int(time.time()):
+                return CheckoutState("", None, "expired")
+            raise
+        return checkout_state(session.to_dict_recursive())
+
+    def retrieve_checkout(self, session_id: str) -> CheckoutState:
+        session = self._client.v1.checkout.sessions.retrieve(session_id)
+        return checkout_state(session.to_dict_recursive())
+
+    def expire_checkout(self, session_id: str) -> CheckoutState:
+        return checkout_state(
+            self._client.v1.checkout.sessions.expire(session_id).to_dict_recursive()
         )
+
+    def create_portal_session(
+        self, *, customer_id: str, return_url: str, configuration_id: str | None = None
+    ) -> str:
+        params = {"customer": customer_id, "return_url": return_url}
+        if configuration_id:
+            params["configuration"] = configuration_id
+        session = self._client.v1.billing_portal.sessions.create(params)
         return str(session.url)
 
     def construct_event(self, payload: bytes, signature: str, secret: str) -> Mapping[str, Any]:
@@ -151,6 +222,68 @@ class StripeSdkGateway:
     def retrieve_subscription(self, subscription_id: str) -> SubscriptionState:
         subscription = self._client.v1.subscriptions.retrieve(subscription_id)
         return subscription_state(subscription.to_dict_recursive())
+
+    def preview_seats(
+        self, subscription_id: str, *, price_seat: str, seats: int, proration_date: int
+    ) -> Mapping[str, Any]:
+        subscription = self._client.v1.subscriptions.retrieve(subscription_id).to_dict_recursive()
+        if subscription.get("pending_update"):
+            raise ValueError(
+                "A seat payment is pending. Complete it through Manage billing "
+                "before another change."
+            )
+        items = subscription.get("items", {}).get("data", [])
+        item = next(
+            (item for item in items if (item.get("price") or {}).get("id") == price_seat), None
+        )
+        if item is None:
+            raise ValueError("The subscription price does not match this plan.")
+        invoice = self._client.v1.invoices.create_preview(
+            {
+                "subscription": subscription_id,
+                "subscription_details": {
+                    "items": [{"id": item["id"], "quantity": seats}],
+                    "proration_date": proration_date,
+                    "proration_behavior": "always_invoice",
+                },
+            }
+        ).to_dict_recursive()
+        return {
+            "item_id": item["id"],
+            "current_seats": item["quantity"],
+            "amount_due": invoice["amount_due"],
+            "currency": invoice["currency"],
+            "unit_amount": (item.get("price") or {}).get("unit_amount"),
+        }
+
+    def update_seats(
+        self,
+        subscription_id: str,
+        *,
+        item_id: str,
+        seats: int,
+        proration_date: int,
+        request_key: str,
+    ) -> Mapping[str, Any]:
+        subscription = self._client.v1.subscriptions.update(
+            subscription_id,
+            {
+                "items": [{"id": item_id, "quantity": seats}],
+                "proration_date": proration_date,
+                "proration_behavior": "always_invoice",
+                "payment_behavior": "pending_if_incomplete",
+                "expand": ["latest_invoice"],
+            },
+            options={"idempotency_key": request_key},
+        ).to_dict_recursive()
+        invoice = subscription.get("latest_invoice")
+        return {
+            "state": subscription_state(subscription),
+            "pending": bool(subscription.get("pending_update")),
+            "invoice_url": invoice.get("hosted_invoice_url")
+            if isinstance(invoice, Mapping)
+            else None,
+        }
 
     def create_meter_event(
         self, *, event_name: str, customer_id: str, value: int, identifier: str
