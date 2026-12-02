@@ -1,0 +1,366 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WakeVane Docs — Browser user guide</title>
+<meta name="description" content="Start your first WakeVane session, connect a workspace, review agent work, and configure event-driven and scheduled workflows.">
+<link rel="canonical" href="https://docs.wakevane.com/"><meta name="theme-color" content="#0d1117">
+<style>
+:root{color-scheme:dark;--bg:#0d1117;--surface:#161b22;--line:#30363d;--text:#e6edf3;--muted:#a0aab6;--accent:#7ee787}*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:110px}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.8 system-ui,-apple-system,sans-serif}a{color:#79b8ff;text-decoration:none}a:hover{text-decoration:underline}a:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--accent);outline-offset:5px}.skip{position:absolute;top:-80px;z-index:5;background:var(--surface);padding:12px}.skip:focus{top:0}header{position:sticky;top:0;z-index:2;border-bottom:1px solid var(--line);background:var(--bg)}.top{max-width:1360px;margin:auto;padding:18px 32px;display:flex;align-items:center;justify-content:space-between;gap:24px}.brand{font-size:22px;font-weight:650;color:var(--text);letter-spacing:-.8px;display:flex;align-items:center;gap:12px}.mark{background:#238636;width:25px;height:25px;clip-path:polygon(0 0,49% 25%,100% 0,74% 51%,100% 100%,49% 75%,0 100%,25% 51%)}.brand span:last-child{font-size:13px;font-weight:400;letter-spacing:0;color:var(--muted);border-left:1px solid var(--line);padding-left:12px}.top nav{display:flex;gap:24px;align-items:center;font-size:13px}.top nav a{color:var(--muted)}.top nav .app{color:var(--text);background:#21262d;border:1px solid var(--line);border-radius:6px;padding:6px 12px}.layout{max-width:1250px;margin:auto;display:grid;grid-template-columns:250px minmax(0,800px);gap:70px;padding:48px 32px 90px}.sidebar{position:sticky;top:114px;align-self:start;max-height:calc(100vh - 140px);overflow-y:auto;padding-right:16px}.nav-label,.eyebrow{font:11px/1.5 ui-monospace,monospace;letter-spacing:1.5px;text-transform:uppercase;color:var(--accent);margin:0 0 18px}.sidebar a,.mobile-nav a{display:block;font-size:13px;line-height:1.6;color:var(--muted);padding:7px 0}.sidebar a:hover,.mobile-nav a:hover{color:var(--accent)}.sidebar .source{border-top:1px solid var(--line);margin-top:18px;padding-top:18px}main{min-width:0}h1,h2,h3{line-height:1.2;letter-spacing:-.035em;font-weight:600}h1{font-size:clamp(32px,4vw,48px);margin:16px 0 24px}h2{font-size:29px;margin:62px 0 22px;padding-top:28px;border-top:1px solid var(--line)}h3{font-size:20px;margin:32px 0 16px}p,li{color:#b8c2cc}strong{color:var(--text);font-weight:600}li{padding-left:4px;margin:8px 0}blockquote{margin:24px 0;border-left:3px solid var(--accent);background:var(--surface);padding:8px 24px;border-radius:0 8px 8px 0}blockquote p{color:var(--text)}code{background:#21262d;padding:2px 5px;border-radius:4px;font-size:.85em;overflow-wrap:anywhere}pre{background:var(--surface);border:1px solid var(--line);padding:20px;border-radius:8px;overflow-x:auto;line-height:1.65}pre code{padding:0;background:none;white-space:pre;overflow-wrap:normal}.table-scroll{overflow-x:auto;margin:24px 0;border:1px solid var(--line);border-radius:8px}table{border-collapse:collapse;width:100%;font-size:14px;line-height:1.7}th,td{text-align:left;padding:13px 17px;border-bottom:1px solid var(--line);vertical-align:top}th{background:var(--surface);font-weight:600}td{color:#b8c2cc}tr:last-child td{border-bottom:0}td:first-child{min-width:140px;color:var(--text)}.meta{font-size:12px;color:var(--muted);margin-bottom:30px}.mobile-nav{display:none}footer{border-top:1px solid var(--line);margin-top:56px;padding-top:24px;font-size:13px;color:var(--muted);display:flex;justify-content:space-between;gap:20px}@media(max-width:980px){.layout{gap:35px;grid-template-columns:210px minmax(0,1fr)}}@media(max-width:740px){.top{padding:15px 20px}.top nav{gap:14px}.top nav .home{display:none}.layout{display:block;padding:26px 22px 50px}.sidebar{display:none}.mobile-nav{display:block;margin-bottom:30px;border:1px solid var(--line);padding:12px 16px;border-radius:8px;background:var(--surface)}summary{cursor:pointer;font-size:14px}.mobile-nav nav{padding-top:10px}h2{font-size:25px;margin-top:42px}body{font-size:15px}.brand{font-size:20px}.top nav .app{padding:5px 9px}footer{flex-direction:column}}@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style><script>window.va=window.va||function(){(window.vaq=window.vaq||[]).push(arguments);};</script><script defer src="/_vercel/insights/script.js"></script></head><body><a class="skip" href="#content">Skip to guide</a>
+<header><div class="top"><a class="brand" href="https://www.wakevane.com"><span class="mark" aria-hidden="true"></span>WakeVane <span>Docs</span></a><nav aria-label="Main"><a class="home" href="https://www.wakevane.com">Website ↗</a><a href="https://github.com/juanpasaflipz/wakevane">GitHub ↗</a><a class="app" href="https://app.wakevane.com">Open app ↗</a></nav></div></header>
+<div class="layout"><aside class="sidebar"><p class="nav-label">Browser user guide</p><nav aria-label="Guide sections"><a href="#how-the-harness-works">How the harness works</a><a href="#sign-in">Sign in</a><a href="#connect-a-workspace">Connect a workspace</a><a href="#complete-your-first-task">Complete your first task</a><a href="#example-build-an-inventory-feature">Example: build an inventory feature</a><a href="#follow-and-direct-ongoing-work">Follow and direct ongoing work</a><a href="#respond-to-approval-requests">Respond to approval requests</a><a href="#work-with-files-and-results">Work with files and results</a><a href="#share-a-session">Share a session</a><a href="#start-work-from-repository-events">Start work from repository events</a><a href="#schedule-recurring-work">Schedule recurring work</a><a href="#understand-usage-and-budgets">Understand usage and budgets</a><a href="#use-wakevane-on-your-phone">Use WakeVane on your phone</a><a href="#troubleshooting">Troubleshooting</a><a href="#administrator-setup">Administrator setup</a><a href="#related-documentation">Related documentation</a></nav><a class="source" href="/WEB_USER_GUIDE.md" download>Download Markdown ↓</a></aside>
+<main id="content"><details class="mobile-nav"><summary>On this page</summary><nav aria-label="Guide sections on mobile"><a href="#how-the-harness-works">How the harness works</a><a href="#sign-in">Sign in</a><a href="#connect-a-workspace">Connect a workspace</a><a href="#complete-your-first-task">Complete your first task</a><a href="#example-build-an-inventory-feature">Example: build an inventory feature</a><a href="#follow-and-direct-ongoing-work">Follow and direct ongoing work</a><a href="#respond-to-approval-requests">Respond to approval requests</a><a href="#work-with-files-and-results">Work with files and results</a><a href="#share-a-session">Share a session</a><a href="#start-work-from-repository-events">Start work from repository events</a><a href="#schedule-recurring-work">Schedule recurring work</a><a href="#understand-usage-and-budgets">Understand usage and budgets</a><a href="#use-wakevane-on-your-phone">Use WakeVane on your phone</a><a href="#troubleshooting">Troubleshooting</a><a href="#administrator-setup">Administrator setup</a><a href="#related-documentation">Related documentation</a></nav></details><div class="eyebrow">Learn / Build / Review</div><div class="meta">WakeVane alpha · Updated November 8, 2026</div><h1 id="wakevane-browser-user-guide">WakeVane browser user guide</h1>
+<p>Read the published guide at <a href="https://docs.wakevane.com">docs.wakevane.com</a>.</p>
+<p>Use WakeVane to give an AI agent a task, follow its progress, review its work,
+and collaborate with teammates from your browser. A <strong>session</strong> is a conversation
+with an agent and the workspace where it works.</p>
+<p>This guide is for users of an existing WakeVane server. Ask your administrator
+for its web address and access instructions. The available models, workspaces,
+and sharing options depend on how your server is configured.</p>
+<h2 id="how-the-harness-works">How the harness works</h2>
+<p>An AI harness connects a model to tools, project context, an execution environment,
+and feedback. In WakeVane, you give an agent a task in a session, follow its tool
+activity, and review the result. A coding workflow can move through planning,
+implementation, testing, correction, and human review in the same environment.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Reference table"><table>
+<thead>
+<tr>
+<th>Term</th>
+<th>What it means</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Agent</td>
+<td>The software carrying out your task, with its instructions and tools.</td>
+</tr>
+<tr>
+<td>Model</td>
+<td>The AI the agent uses for reasoning and generation.</td>
+</tr>
+<tr>
+<td>Session</td>
+<td>The conversation and record of the work.</td>
+</tr>
+<tr>
+<td>Host</td>
+<td>The computer or cloud environment executing the work.</td>
+</tr>
+<tr>
+<td>Workspace</td>
+<td>The directory on that host where files and code live.</td>
+</tr>
+<tr>
+<td>Policy</td>
+<td>A rule that allows, denies, or asks for approval before an action.</td>
+</tr>
+</tbody>
+</table></div>
+<p>WakeVane is alpha. Available features depend on the server configuration and
+installed version. Its command-line tool keeps the upstream name <code>omnigent</code>.</p>
+<h2 id="sign-in">Sign in</h2>
+<ol>
+<li>Open the web address supplied by your administrator.</li>
+<li>Follow the sign-in screen. If it asks for a username and password, use the
+account provided to you. If your organization uses its own sign-in service,
+follow that service's prompts.</li>
+<li>If you received an invitation link, open it and complete account setup first.</li>
+</ol>
+<p>An expired or invalid sign-in link does not mean your work has been deleted.
+Use your password if the screen offers that option, or ask your administrator
+for help accessing your account.</p>
+<p>You do not need to install the command-line tool to use an already configured
+server through the browser.</p>
+<h2 id="connect-a-workspace">Connect a workspace</h2>
+<p>A browser controls the session; the selected host executes the task. Signing in
+to the website does not automatically connect a computer, grant repository access,
+or authenticate an agent to its model provider.</p>
+<h3 id="use-a-configured-cloud-environment">Use a configured cloud environment</h3>
+<p>If your server offers a managed sandbox, select it when starting the session.
+The server provisions the execution environment. Make sure the intended repository
+and model credentials are available there. If no sandbox option is offered, ask
+the administrator to configure one or connect a computer.</p>
+<h3 id="connect-your-computer">Connect your computer</h3>
+<p>Install WakeVane using the <a href="https://github.com/juanpasaflipz/wakevane/blob/dist/README.md#install-wakevane">project installation instructions</a>.
+Then run these commands in Terminal, substituting your own server address when
+using a self-hosted deployment:</p>
+<pre><code class="language-sh">omnigent login https://app.wakevane.com
+omnigent setup
+omnigent host --server https://app.wakevane.com
+</code></pre>
+<p>Complete sign-in and model-provider setup when prompted. Leave the host process
+running and keep the computer awake. In the browser, select that connected host
+and the directory containing your project. A remote session can continue after
+you close the browser only while its execution environment remains available.</p>
+<h3 id="give-the-workflow-repository-access">Give the workflow repository access</h3>
+<p>For an existing checkout, select its directory on the connected host. For GitHub
+subscriptions and repository setup, connect your account through <strong>Settings →
+Sandbox Integrations → Connect GitHub</strong>, when offered. Your GitHub App installation
+must include the repository you want to use. Access to GitHub and access to the
+model provider are separate connections.</p>
+<h2 id="complete-your-first-task">Complete your first task</h2>
+<ol>
+<li>
+<p>Choose <strong>New session</strong> in the sidebar.</p>
+</li>
+<li>
+<p>Review the available agent and model choices. An agent is the software that
+carries out your task; a model is the AI it uses. Keep the configured defaults
+if you are unsure which to choose.</p>
+</li>
+<li>
+<p>If asked to select a host or workspace, choose the environment intended for
+your task. A host is the computer or cloud environment where the agent runs.
+It is not necessarily the device running your browser.</p>
+</li>
+<li>
+<p>Describe what you want, provide the relevant context, and specify what a
+finished result should include. For example:</p>
+<blockquote>
+<p>Review the attached draft for unclear instructions. Return a revised draft
+and a short list of changes. Keep the tone friendly and under 500 words.</p>
+</blockquote>
+</li>
+<li>
+<p>Add supporting files using the attachment control when it is available, then
+send your message.</p>
+</li>
+<li>
+<p>Follow the response in the conversation. Answer any questions or approval
+requests that appear.</p>
+</li>
+<li>
+<p>Review the result and send a follow-up if something needs changing.</p>
+</li>
+</ol>
+<p>For a coding task, name the repository, explain the expected behavior, and ask
+the agent to report how it verified its changes. For writing or analysis, specify
+the audience, source material, and output format.</p>
+<h2 id="example-build-an-inventory-feature">Example: build an inventory feature</h2>
+<p>Start with a small development repository and a bounded request. This fictional
+store example gives the agent both the desired behavior and a way to check it.
+The shape of the loop is plan, build, test, fix, retest, review. One agent can
+work through all of it, or several can split implementation and review. The
+value comes from checking the work at each step, not only at the end.</p>
+<blockquote>
+<p>Add inventory tracking to this store app. First inspect the order flow and
+propose a plan. Reduce stock when an order is confirmed, restore it on
+cancellation, and show a low-stock alert below a configurable threshold.
+Processing the same order event twice must not deduct stock twice. Add tests
+for these cases and run the relevant existing tests. Summarize the changes,
+results, and remaining questions. Prepare the work for review; ask before
+pushing, merging, or deploying.</p>
+</blockquote>
+<ol>
+<li><strong>Review the plan.</strong> Confirm when an order changes stock, how cancellations
+behave, and what should happen if stock is insufficient.</li>
+<li><strong>Follow implementation.</strong> The agent inspects the repository, updates the data
+model and interface, and uses the configured tools to run the code.</li>
+<li><strong>Check the evidence.</strong> Ask for the test commands and results, including any
+failed or skipped checks. The agent can correct failures and rerun checks.</li>
+<li><strong>Review the change.</strong> Inspect the diff and try the inventory flow yourself.
+Use a pull request if your repository workflow supports it.</li>
+<li><strong>Approve delivery separately.</strong> Decide whether to merge or release based on
+the behavior and evidence. Passing tests does not establish that every edge
+case is covered.</li>
+</ol>
+<p>Instructions express your intent; configured policies provide enforcement.
+Use a policy approval gate when an action must require permission.</p>
+<h2 id="follow-and-direct-ongoing-work">Follow and direct ongoing work</h2>
+<p>The conversation shows the agent's responses and tool activity. An agent may
+pause because it needs an answer, permission, or a working connection.</p>
+<ul>
+<li><strong>Add a follow-up:</strong> send another message in the same session to retain the
+conversation's context.</li>
+<li><strong>Check queued messages:</strong> a message sent while the agent is busy may appear
+in the queue. You can edit or remove it. If <strong>Send now</strong> is offered, use it to
+deliver that message without waiting for its normal place in the queue.</li>
+<li><strong>Stop work:</strong> use the stop or interrupt control in the composer. Stopping a
+turn does not undo changes or external actions already completed.</li>
+<li><strong>Return later:</strong> reopen the session from the sidebar. Use the sidebar search
+to find an older conversation.</li>
+</ul>
+<p>Delivery and interruption behavior varies by agent. Check the visible queue
+and status before sending the same request again.</p>
+<h2 id="respond-to-approval-requests">Respond to approval requests</h2>
+<p>When an action requires permission, an approval card appears in the conversation.
+Read the proposed action and its target before choosing <strong>Approve</strong> or <strong>Reject</strong>.
+If the agent needs a different approach, explain it in a follow-up message.</p>
+<p>Some agents also offer permission for the whole session, remembered permissions,
+or an automatic approval mode. These choices affect later actions as described
+on the card. Choose the ordinary <strong>Approve</strong> action when you only intend to
+approve the displayed request.</p>
+<p>Server policies can limit actions even when you want to allow them. Ask your
+administrator about a blocked action that you need for your work.</p>
+<h2 id="work-with-files-and-results">Work with files and results</h2>
+<p>Attachments supply context to the agent. The session's <strong>Files</strong> panel, when
+available, lets you inspect files in its workspace. These files belong to the
+session's execution environment; they are not automatically files on your laptop.</p>
+<p>For coding work, use <strong>Changes</strong> when available to review edits. Ask the agent
+to identify the files it changed, summarize the result, and explain any checks
+it ran. Review the output before treating the task as complete.</p>
+<p>If you cannot find a deliverable, ask the agent for its exact filename and
+workspace location. If you need a local copy, use a download control where one
+is offered; a path printed in chat alone does not download the file.</p>
+<h2 id="share-a-session">Share a session</h2>
+<ol>
+<li>Open the session you want to share and choose <strong>Share</strong>.</li>
+<li>Review the access settings and choose the intended audience and permission.</li>
+<li>Copy the session link and send it to your teammate.</li>
+</ol>
+<p>Read access lets a teammate view the session. Edit access allows collaboration,
+including sending messages to the agent. Available permissions depend on server
+settings. A link does not bypass sign-in or access restrictions.</p>
+<p>Before sharing, review the conversation and its work for information the intended
+audience should not receive. Collaboration happens in the shared session and its
+execution environment.</p>
+<p>To remove someone else's shared session from your sidebar, use <strong>Leave session</strong>
+in its row menu. This does not delete the owner's session.</p>
+<h2 id="start-work-from-repository-events">Start work from repository events</h2>
+<p><strong>Subscriptions</strong> can wake an existing session or launch a new one when an event
+arrives, such as an opened issue or a failed check. The page and event endpoints
+must be enabled on your server.</p>
+<ol>
+<li>Open <strong>Subscriptions</strong> and choose <strong>Connect a repository</strong>.</li>
+<li>Select a repository available through your GitHub connection.</li>
+<li>Choose <strong>Start an agent</strong> for a fresh session per matching event, or <strong>Wake a
+session</strong> to notify an existing session.</li>
+<li>Select the events and review the prompt, target, and cost cap where offered.</li>
+<li>Create the subscription, then trigger one test event in a development repository.</li>
+<li>Open the resulting session and confirm that it received the expected context.</li>
+</ol>
+<p>The <strong>Start a software factory</strong> option sets up a foreman for issues and failed
+checks. Review the repository, budget, and <strong>Ask me before merging</strong> setting
+before starting it. The factory budget applies per launched session and its
+workers; it is not a shared daily allowance.</p>
+<p>Pause a subscription to stop future matching deliveries. Pausing it does not
+stop work already launched. Check for a resulting session before retrying an
+event: event delivery is best-effort and a successful webhook response alone
+does not prove that an agent finished its task.</p>
+<p>If connection fails, an administrator may need to configure the public server
+URL, webhook secret, and GitHub App webhook permission. See the
+<a href="https://github.com/juanpasaflipz/wakevane/blob/dist/docs/SUBSCRIPTIONS.md">subscriptions reference</a> for setup and delivery limits.</p>
+<h2 id="schedule-recurring-work">Schedule recurring work</h2>
+<p>Use <strong>Automations</strong> to run a saved prompt on a schedule rather than in response
+to a repository event. Each firing creates a session.</p>
+<ol>
+<li>Open <strong>Automations</strong> and create a task.</li>
+<li>Set the agent, prompt, schedule, and timezone. Choose the model and execution
+target when those controls are offered.</li>
+<li>Choose a connected host that will remain available, or a managed sandbox if
+the server supports one.</li>
+<li>Review the next run and inspect the first resulting session before relying
+on the automation.</li>
+</ol>
+<p>A useful first prompt is: “Inspect this repository's documentation for broken
+internal links. Report findings and proposed corrections for review.”</p>
+<p>Unattended work can still wait for an approval. An offline connected host can
+prevent a run from starting. Pause or delete the automation when future work is
+no longer needed; separately inspect any session already in progress.</p>
+<p>See the <a href="https://github.com/juanpasaflipz/wakevane/blob/dist/docs/AUTOMATIONS.md">automations reference</a> for supported schedules,
+per-run budgets, execution targets, and run history.</p>
+<h2 id="understand-usage-and-budgets">Understand usage and budgets</h2>
+<p>Open <strong>Usage</strong> to inspect recorded usage when enabled on your server. The
+<strong>Efficiency</strong> tab compares cost, cache reuse, and model mix, and links to
+expensive sessions. Missing measurements are different from zero usage.</p>
+<p>From an authenticated command-line installation, you can also run:</p>
+<pre><code class="language-sh">omnigent usage
+omnigent usage --efficiency --days 7 --limit 20
+</code></pre>
+<p>Review cost alongside completed work and verification results. A cheaper session
+that does not solve the task is not necessarily a better result. These reports
+reflect the usage recorded by the harness, not a replacement for provider invoices.</p>
+<p>Budget policies check recorded spend at enforcement points. They can block later
+requests or tool calls, but do not guarantee an exact billing ceiling or interrupt
+an already running model turn. See the <a href="https://github.com/juanpasaflipz/wakevane/blob/dist/docs/USAGE_EFFICIENCY.md">usage reference</a> and
+<a href="https://github.com/juanpasaflipz/wakevane/blob/dist/docs/POLICIES.md">policy reference</a> for details.</p>
+<h2 id="use-wakevane-on-your-phone">Use WakeVane on your phone</h2>
+<p>Open the same server address in your phone's browser and sign in with the same
+account. Use the sidebar navigation to open a session. On smaller screens,
+panels and navigation may be hidden until you open them.</p>
+<p>Your phone must be able to reach the server. If the address works only on your
+organization's network, use the network access your administrator provides.</p>
+<h2 id="troubleshooting">Troubleshooting</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Reference table"><table>
+<thead>
+<tr>
+<th>Problem</th>
+<th>What to try</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>I cannot open the site.</td>
+<td>Confirm the server address and your network connection. Ask the administrator whether the server is available and whether you need access to a private network.</td>
+</tr>
+<tr>
+<td>I cannot sign in.</td>
+<td>Check that you are using the correct server and account. If an invitation or sign-in link is invalid, ask the administrator for help.</td>
+</tr>
+<tr>
+<td>No usable agent, model, or host appears.</td>
+<td>Ask the administrator to confirm that the required agent, model credentials, and execution environment are configured.</td>
+</tr>
+<tr>
+<td>The agent seems stuck.</td>
+<td>Check for an approval card, an unanswered question, a queued message, or a connection error. If a host is still starting, wait for its status to change.</td>
+</tr>
+<tr>
+<td>I lost the connection.</td>
+<td>Restore your connection and reopen the same session. Check its latest messages before resending a task; the agent may already have acted.</td>
+</tr>
+<tr>
+<td>I cannot find a session.</td>
+<td>Confirm that you are on the same server and account. Search the sidebar, check archived sessions, or ask the owner to confirm your access.</td>
+</tr>
+<tr>
+<td>My teammate cannot open a shared link.</td>
+<td>Confirm that they can reach the server, sign in, and have permission to access the session.</td>
+</tr>
+<tr>
+<td>An event did not start work.</td>
+<td>Check that the subscription is active, the repository and event filters match, and the host or sandbox can run. Ask the operator to inspect webhook delivery and launch logs.</td>
+</tr>
+<tr>
+<td>A scheduled task did not run.</td>
+<td>Check its timezone, next run, enabled state, host availability, and run history. Look for an approval request in any session it created.</td>
+</tr>
+<tr>
+<td>Usage is blank or incomplete.</td>
+<td>Confirm the reporting window and that the chosen agent reports usage. Missing metrics do not establish that a run was free.</td>
+</tr>
+<tr>
+<td>A file is missing from my computer.</td>
+<td>Check the session workspace. Files created remotely do not automatically appear on your device.</td>
+</tr>
+</tbody>
+</table></div>
+<p>When requesting help, include what you were trying to do, the visible error,
+the approximate time, and the session link if your support contact has access.
+Do not include passwords or API keys.</p>
+<h2 id="administrator-setup">Administrator setup</h2>
+<p>Browser users need a reachable server, an account, an available agent and model
+provider, and an execution host or managed sandbox. To enable shared workflows,
+configure authentication, repository integration, policies, and cost controls
+for your deployment.</p>
+<ul>
+<li>Start with the <a href="https://github.com/juanpasaflipz/wakevane/blob/dist/deploy/README.md">deployment guide</a> or
+<a href="https://github.com/juanpasaflipz/wakevane/blob/dist/deploy/railway/README.md">Railway deployment instructions</a>.</li>
+<li>Configure repository access using <a href="https://github.com/juanpasaflipz/wakevane/blob/dist/docs/GITHUB_APP_SETUP.md">GitHub App setup</a>.</li>
+<li>Configure action gates and budgets in the <a href="https://github.com/juanpasaflipz/wakevane/blob/dist/docs/POLICIES.md">policies reference</a>.</li>
+<li>Enable event workflows with the <a href="https://github.com/juanpasaflipz/wakevane/blob/dist/docs/SUBSCRIPTIONS.md">subscriptions guide</a>.</li>
+<li>For the design-review beta, follow its <a href="https://github.com/juanpasaflipz/wakevane/blob/dist/docs/DESIGN_REVIEW.md">dedicated guide</a>.
+That workflow currently requires a connected computer; browser-only execution
+is not part of that beta.</li>
+</ul>
+<h2 id="related-documentation">Related documentation</h2>
+<ul>
+<li><a href="https://github.com/juanpasaflipz/wakevane/blob/dist/README.md">Project overview and installation</a></li>
+<li><a href="https://github.com/juanpasaflipz/wakevane/blob/dist/deploy/README.md">Deployment guide for administrators</a></li>
+<li><a href="https://github.com/juanpasaflipz/wakevane/blob/dist/docs/POLICIES.md">Policies reference</a></li>
+<li><a href="https://github.com/juanpasaflipz/wakevane/blob/dist/docs/SUBSCRIPTIONS.md">Subscriptions: waking agents on repository events</a></li>
+<li><a href="https://github.com/juanpasaflipz/wakevane/blob/dist/docs/SHIMS.md">Shim registry: tracking and retiring workarounds for model gaps</a></li>
+<li><a href="https://github.com/juanpasaflipz/wakevane/blob/dist/docs/USAGE_EFFICIENCY.md">Efficiency scorecard: cache hit rate, cost per session, model mix</a></li>
+<li><a href="https://github.com/juanpasaflipz/wakevane/blob/dist/web/README.md">Web development guide</a></li>
+</ul>
+
+<footer><span>Open source · Built on Omnigent · <a href="mailto:hello@wakevane.com">hello@wakevane.com</a></span><a href="/WEB_USER_GUIDE.md" download>Download this guide ↓</a></footer></main></div></body></html>
